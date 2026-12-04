@@ -1,4 +1,4 @@
-import { Sparkles, Wand2, MessageCircle } from 'lucide-react'
+import { Sparkles, Wand2, MessageCircle, Plug, FlaskConical } from 'lucide-react'
 import type { Agent } from '@/lib/agents'
 import { AgentAvatar } from '@/components/AgentAvatar'
 
@@ -9,6 +9,8 @@ interface ExpertReplyProps {
   routedByHub?: boolean
   /** Como o pedido chegou ao especialista: refinado pela central ou original do usuário. */
   refinedByHub?: boolean
+  /** De onde veio a resposta: IA local real (contrato OpenAI-compatible) ou simulação. */
+  source?: 'local' | 'simulated'
 }
 
 /**
@@ -17,7 +19,13 @@ interface ExpertReplyProps {
  * (modo automático) e se atendeu ao pedido REFINADO pela central ou à
  * mensagem ORIGINAL do usuário.
  */
-export function ExpertReply({ agent, content, routedByHub, refinedByHub }: ExpertReplyProps) {
+export function ExpertReply({
+  agent,
+  content,
+  routedByHub,
+  refinedByHub,
+  source = 'simulated',
+}: ExpertReplyProps) {
   const Icon = agent.icon
 
   return (
@@ -48,6 +56,23 @@ export function ExpertReply({ agent, content, routedByHub, refinedByHub }: Exper
               {refinedByHub
                 ? 'respondeu ao pedido refinado pela central'
                 : 'respondeu ao seu texto original'}
+            </span>
+          )}
+          {source === 'local' ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 border border-sky-400/20 px-2 py-0.5 text-[10px] font-medium text-sky-300"
+              title="Resposta real recebida da sua IA local (localhost)"
+            >
+              <Plug className="w-3 h-3" />
+              resposta da IA local
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 border border-amber-400/20 px-2 py-0.5 text-[10px] font-medium text-amber-300"
+              title="A IA local não respondeu (offline/timeout) — esta resposta é simulada"
+            >
+              <FlaskConical className="w-3 h-3" />
+              IA local offline — resposta simulada
             </span>
           )}
         </div>

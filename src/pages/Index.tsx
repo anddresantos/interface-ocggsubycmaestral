@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bot } from 'lucide-react'
+import { ConnectionSettingsDialog, ConnectionStatusIndicator } from '@/components/ConnectionPanel'
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { HubChatInput } from '@/components/HubChatInput'
@@ -8,6 +9,7 @@ import { ExpertReply } from '@/components/ExpertReply'
 import { RefinementCard } from '@/components/RefinementCard'
 import { getAgentById, type Agent } from '@/lib/agents'
 import { generateReply } from '@/lib/agentSimulator'
+import { callLocalAi, loadBaseUrl, type ConnectionStatus } from '@/lib/localBridge'
 import {
   refineMessage,
   loadLanguageMemory,
@@ -38,6 +40,8 @@ interface HubMessage {
   routedByHub?: boolean
   /** Como o pedido chegou ao especialista (só em balões de especialista). */
   refinedByHub?: boolean
+  /** De onde veio a resposta: IA local real ou simulação (só em balões de especialista). */
+  source?: 'local' | 'simulated'
 }
 
 const GREETING: HubMessage = {
@@ -54,7 +58,13 @@ export default function Index() {
   /** Refino aguardando decisão do usuário (aceitar/editar/original). */
   const [pending, setPending] = useState<Refinement | null>(null)
   const [memory, setMemory] = useState<LanguageMemory>(() => loadLanguageMemory())
+  /** URL base das IAs locais do usuário (persistida em localStorage). */
+  const [baseUrl, setBaseUrl] = useState<string>(() => loadBaseUrl().baseUrl)
+  /** Estado da conexão com as IAs locais — alimenta o indicador do hub. */
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown')
   const idRef = useRef(1)
+  /** Diálogo de configurações de conexão (aberto pelo indicador de status). */
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   async function handleSubmit(finalText: string, opts: { refined: boolean; userText: string }) {
     if (busy) return
@@ -62,18 +72,41 @@ export default function Index() {
     const userMsg: HubMessage = { id: idRef.current++, kind: 'user', text: opts.userText }
     setMessages((m) => [...m, userMsg])
     try {
-      const reply = await generateReply(finalText, mode, agentId)
-      const agent = getAgentById(reply.agentId)
-      if (!agent) throw new Error('Especialista desconhecido')
+      // 1) Tenta a IA LOCAL real (contrato em localBridge.ts / CONTRACT.md).
+      //    A chamada acontece DEPOIS da decisão do cartão de refino — o
+      //    finalText já é o pedido aceito/editado pelo usuário.
+      // 2) Sem resposta (offline, timeout, CORS, fora do contrato) cai na
+      //    simulação e o balão avisa ("IA local offline — resposta simulada").
+      const local = await callLocalAi(finalText, mode, agentId, baseUrl)
+      let content: string
+      let agent: Agent
+      let source: HubMessage['source']
+      if (local) {
+        // Resposta REAL da IA local do usuário (contrato OpenAI-compatible).
+        content = local.content
+        agent = local.agent
+        source = 'local'
+        setConnectionStatus('online')
+      } else {
+        // IA local não respondeu: cai na simulação e avisa no balão.
+        const reply = await generateReply(finalText, mode, agentId)
+        const fallbackAgent = getAgentById(reply.agentId)
+        if (!fallbackAgent) throw new Error('Especialista desconhecido')
+        content = reply.content
+        agent = fallbackAgent
+        source = 'simulated'
+        setConnectionStatus('offline')
+      }
       setMessages((m) => [
         ...m,
         {
           id: idRef.current++,
           kind: 'assistant',
-          text: reply.content,
+          text: content,
           agent,
           routedByHub: mode === 'auto',
           refinedByHub: opts.refined,
+          source,
         },
       ])
     } catch {
@@ -138,6 +171,11 @@ export default function Index() {
     setAgentId(nextAgentId)
   }
 
+  function handleBaseUrlChange(nextBaseUrl: string) {
+    setBaseUrl(nextBaseUrl)
+    setConnectionStatus('unknown')
+  }
+
   return (
     <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-12 lg:px-24 pb-24">
       <div className="max-w-4xl mx-auto w-full flex flex-col pt-10 md:pt-16 lg:pt-20 animate-fade-in-up">
@@ -150,6 +188,20 @@ export default function Index() {
           <h1 className="text-3xl md:text-4xl lg:text-[40px] font-semibold tracking-tight text-white">
             Fale com a IA central
           </h1>
+          {/* Indicador permanente e discreto do estado da conexão + engrenagem */}
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <ConnectionStatusIndicator
+              status={connectionStatus}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />
+            <ConnectionSettingsDialog
+              status={connectionStatus}
+              onStatusChange={setConnectionStatus}
+              onBaseUrlChange={handleBaseUrlChange}
+              open={settingsOpen}
+              onOpenChange={setSettingsOpen}
+            />
+          </div>
         </div>
 
         {/* Conversa com o hub */}
@@ -168,6 +220,7 @@ export default function Index() {
                 content={msg.text}
                 routedByHub={msg.routedByHub}
                 refinedByHub={msg.refinedByHub}
+                source={msg.source}
               />
             ) : (
               <div key={msg.id} className="flex gap-3 md:gap-4 max-w-4xl">
