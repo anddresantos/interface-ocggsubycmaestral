@@ -8,7 +8,7 @@ import NotFound from './pages/NotFound'
 import Layout from './components/Layout'
 
 const App = () => (
-  <BrowserRouter future={{ v7_startTransition: false, v7_relativeSplatPath: false }}>
+  <BrowserRouter>
     <TooltipProvider>
       <Toaster />
       <Sonner />

@@ -1,47 +1,156 @@
-import { Image as ImageIcon, ListTodo, AlignLeft, PenLine, Sparkles, CloudRain } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Bot } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
-import { ChatInput } from '@/components/ChatInput'
+import { HubChatInput } from '@/components/HubChatInput'
+import { ExpertReply } from '@/components/ExpertReply'
+import { getAgentById, type Agent } from '@/lib/agents'
+import { generateReply } from '@/lib/agentSimulator'
 
 const QUICK_ACTIONS = [
-  { icon: ImageIcon, label: 'Create image' },
-  { icon: ListTodo, label: 'Make a plan' },
-  { icon: AlignLeft, label: 'Summarize text' },
-  { icon: PenLine, label: 'Help me write' },
-  { icon: Sparkles, label: 'Brainstorm' },
+  { icon: Bot, label: 'Resumir um texto' },
+  { icon: Bot, label: 'Encontrar um bug' },
+  { icon: Bot, label: 'Analisar minhas vendas' },
+  { icon: Bot, label: 'Pesquisar um tema' },
+  { icon: Bot, label: 'Escrever um e-mail' },
 ]
 
 const RECENT_CHATS = [
-  { id: '1', title: 'Poem of the past', time: '23 hours ago' },
-  { id: '2', title: 'Assistance request', time: '2 days ago' },
-  { id: '3', title: 'Analytica ideas', time: '3 weeks ago' },
+  { id: '1', title: 'Poema do passado', time: 'há 23 horas' },
+  { id: '2', title: 'Pedido de ajuda', time: 'há 2 dias' },
+  { id: '3', title: 'Ideias analíticas', time: 'há 3 semanas' },
 ]
 
+interface HubMessage {
+  id: number
+  kind: 'user' | 'assistant'
+  text: string
+  agent?: Agent
+  routedByHub?: boolean
+}
+
+const GREETING: HubMessage = {
+  id: 0,
+  kind: 'assistant',
+  text: 'Olá! Sou a IA central. Escreva sua mensagem e eu orquestro a resposta com o especialista mais adequado — ou escolha um diretamente no campo abaixo.',
+}
+
 export default function Index() {
+  const [messages, setMessages] = useState<HubMessage[]>([GREETING])
+  const [mode, setMode] = useState<'auto' | 'manual'>('auto')
+  const [agentId, setAgentId] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const idRef = useRef(1)
+
+  async function handleSend(text: string) {
+    if (busy) return
+    setBusy(true)
+    const userMsg: HubMessage = { id: idRef.current++, kind: 'user', text }
+    setMessages((m) => [...m, userMsg])
+    try {
+      const reply = await generateReply(text, mode, agentId)
+      const agent = getAgentById(reply.agentId)
+      if (!agent) throw new Error('Especialista desconhecido')
+      setMessages((m) => [
+        ...m,
+        {
+          id: idRef.current++,
+          kind: 'assistant',
+          text: reply.content,
+          agent,
+          routedByHub: mode === 'auto',
+        },
+      ])
+    } catch {
+      setMessages((m) => [
+        ...m,
+        {
+          id: idRef.current++,
+          kind: 'assistant',
+          text: 'Não consegui obter uma resposta agora. Tente novamente.',
+        },
+      ])
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function handleModeChange(nextMode: 'auto' | 'manual', nextAgentId: string | null) {
+    setMode(nextMode)
+    setAgentId(nextAgentId)
+  }
+
   return (
     <div className="h-full overflow-y-auto px-4 sm:px-6 md:px-12 lg:px-24 pb-24">
       <div className="max-w-4xl mx-auto w-full flex flex-col pt-10 md:pt-16 lg:pt-20 animate-fade-in-up">
-        {/* Greeting */}
-        <div className="text-center space-y-3 mb-10">
+        {/* Cabeçalho do hub */}
+        <div className="text-center space-y-3 mb-8">
+          <div className="inline-flex items-center gap-2 rounded-full bg-indigo-500/10 border border-indigo-400/20 px-3 py-1 text-xs font-medium text-indigo-300">
+            <Bot className="w-3.5 h-3.5" />
+            Hub da IA central · orquestra suas IAs auxiliares
+          </div>
           <h1 className="text-3xl md:text-4xl lg:text-[40px] font-semibold tracking-tight text-white">
-            Good evening, Iqbal
+            Fale com a IA central
           </h1>
-          <p className="text-white/60 text-lg md:text-xl">How can I help you?</p>
         </div>
 
-        {/* Main Input */}
+        {/* Conversa com o hub */}
+        <div className="w-full max-w-3xl mx-auto space-y-6 mb-8" aria-live="polite">
+          {messages.map((msg) =>
+            msg.kind === 'user' ? (
+              <div key={msg.id} className="flex justify-end">
+                <div className="max-w-[85%] md:max-w-[75%] rounded-2xl rounded-tr-sm glass-card px-5 py-3.5 text-[15px] leading-relaxed text-white">
+                  <p className="whitespace-pre-wrap">{msg.text}</p>
+                </div>
+              </div>
+            ) : msg.agent ? (
+              <ExpertReply
+                key={msg.id}
+                agent={msg.agent}
+                content={msg.text}
+                routedByHub={msg.routedByHub}
+              />
+            ) : (
+              <div key={msg.id} className="flex gap-3 md:gap-4 max-w-4xl">
+                <div className="shrink-0 mt-1 w-8 h-8 rounded-lg bg-indigo-500/20 text-indigo-300 border border-white/10 flex items-center justify-center">
+                  <Bot className="w-4 h-4" />
+                </div>
+                <div className="rounded-2xl rounded-tl-sm bg-white/5 border border-white/5 px-5 py-3.5 text-[15px] leading-relaxed text-white/90 max-w-[85%] md:max-w-[75%]">
+                  <p>{msg.text}</p>
+                </div>
+              </div>
+            ),
+          )}
+          {busy && (
+            <div className="flex items-center gap-2 text-sm text-white/50 pl-11">
+              <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
+              A IA central está orquestrando a resposta…
+            </div>
+          )}
+        </div>
+
+        {/* Campo de mensagem principal em destaque + seletor de especialista */}
         <div className="w-full max-w-3xl mx-auto mb-8">
-          <ChatInput focused />
+          <HubChatInput
+            focused
+            mode={mode}
+            agentId={agentId}
+            onModeChange={handleModeChange}
+            onSend={handleSend}
+            busy={busy}
+          />
         </div>
 
-        {/* Quick Actions */}
+        {/* Sugestões rápidas: enviam direto para a IA central */}
         <ScrollArea className="w-full whitespace-nowrap mb-12">
           <div className="flex w-max space-x-3 mx-auto pb-4 px-2">
-            {QUICK_ACTIONS.map((action, i) => (
+            {QUICK_ACTIONS.map((action) => (
               <Button
-                key={i}
+                key={action.label}
                 variant="secondary"
+                disabled={busy}
+                onClick={() => handleSend(action.label)}
                 className="rounded-full bg-white/5 hover:bg-white/10 border border-white/5 text-white/80 h-10 px-5 gap-2 transition-all hover:scale-105"
               >
                 <action.icon className="w-4 h-4 opacity-70" />
@@ -52,69 +161,9 @@ export default function Index() {
           <ScrollBar orientation="horizontal" className="hidden" />
         </ScrollArea>
 
-        {/* Widgets Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-10 max-w-3xl mx-auto w-full">
-          {/* Weather Widget */}
-          <div className="glass-card rounded-3xl p-6 flex flex-col justify-between h-40 group cursor-pointer hover:bg-white/10 transition-colors">
-            <div className="flex justify-between items-start">
-              <div className="flex items-center gap-1 text-white/80 font-medium">
-                Pekanbaru
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="ml-1 opacity-50"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </div>
-              <CloudRain className="w-6 h-6 text-white" />
-            </div>
-            <div className="flex justify-between items-end">
-              <div className="text-4xl font-light text-white tracking-tighter">32°C</div>
-              <div className="text-right text-sm">
-                <div className="text-white/90 font-medium">Sunny</div>
-                <div className="text-white/50">H:31° L:24°</div>
-              </div>
-            </div>
-          </div>
-
-          {/* Feature Widget */}
-          <div className="glass-card rounded-3xl p-6 h-40 relative group cursor-pointer hover:bg-white/10 transition-colors overflow-hidden">
-            <div className="absolute top-4 right-4 opacity-50 hover:opacity-100 transition-opacity">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </svg>
-            </div>
-            <div className="bg-white/10 text-white/90 text-[10px] px-2 py-0.5 rounded-full inline-flex items-center gap-1 mb-3">
-              <Sparkles className="w-3 h-3" /> New
-            </div>
-            <h3 className="text-white font-medium mb-2">Context-Aware Chat</h3>
-            <p className="text-sm text-white/50 leading-relaxed pr-6">
-              Your AI remembers past interactions to provide more relevant and personalized
-              responses.
-            </p>
-          </div>
-        </div>
-
-        {/* Recent Chats */}
+        {/* Chats recentes (exemplo — nada persiste) */}
         <div className="max-w-3xl mx-auto w-full">
-          <div className="flex items-center gap-2 mb-4 text-white/80 hover:text-white cursor-pointer transition-colors w-max">
+          <div className="flex items-center gap-2 mb-4 text-white/80">
             <svg
               width="16"
               height="16"
@@ -127,19 +176,7 @@ export default function Index() {
             >
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
-            <span className="font-medium text-sm">Your recent chats</span>
-            <svg
-              width="14"
-              height="14"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="m9 18 6-6-6-6" />
-            </svg>
+            <span className="font-medium text-sm">Seus chats recentes</span>
           </div>
 
           <ScrollArea className="w-full whitespace-nowrap">
