@@ -18,6 +18,14 @@
 //   → 200 { "choices": [ { "message": { "role": "assistant", "content": "…" } } ] }
 //
 // Ping de conexão: GET {baseUrl}/v1/models (qualquer resposta HTTP ok).
+//
+// REGISTRO: o usuário cadastra VÁRIOS endereços (nome + URL), cada um
+// opcionalmente vinculado a um especialista (src/lib/agents.ts). A mensagem
+// de um especialista com endereço próprio vai para ELE; especialistas sem
+// vínculo ficam na simulação. Persistência: localStorage (chave
+// 'hub:local-ai-endpoints'); a chave antiga 'hub:local-ai-url' é importada
+// como primeira entrada (migração) e não é mais usada.
+//
 // Quando a chamada falha (timeout curto, rede, CORS, resposta inválida),
 // TODO o app cai na simulação existente — nada quebra.
 // ────────────────────────────────────────────────────────────────────────
@@ -25,7 +33,9 @@
 import { z } from 'zod'
 import { AGENTS, getAgentById, routeMessage, type Agent } from './agents'
 
-const STORAGE_KEY = 'hub:local-ai-url'
+const STORAGE_KEY = 'hub:local-ai-endpoints'
+/** Chave antiga (endereço único) — lida uma vez para migrar a config atual. */
+const LEGACY_STORAGE_KEY = 'hub:local-ai-url'
 export const DEFAULT_BASE_URL = 'http://localhost:8000'
 
 /** Tempo máximo de espera por cada chamada às IAs locais (ms). */
@@ -46,43 +56,28 @@ const ChatCompletionResponse = z.object({
 /** Estado da conexão com as IAs locais, para o indicador do hub. */
 export type ConnectionStatus = 'unknown' | 'checking' | 'online' | 'offline'
 
-export interface LocalAiUrl {
-  /** URL base configurada pelo usuário (ex.: http://localhost:8000) ou a padrão. */
+/** Uma IA local cadastrada pelo usuário. */
+export interface LocalAiEntry {
+  id: string
+  /** Nome dado pelo usuário (ex.: "IA de textos"). */
+  name: string
+  /** URL base configurada (ex.: http://localhost:8000). */
   baseUrl: string
-  /** true se o usuário digitou uma URL própria (em vez da padrão). */
-  customized: boolean
+  /** Especialista atendido por este endereço; null = ainda sem vínculo. */
+  agentId: string | null
 }
 
-/** Lê a URL base configurada (localStorage). Nunca lança. */
-export function loadBaseUrl(): LocalAiUrl {
+function newId(): string {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw) {
-      const url = normalizeBaseUrl(raw)
-      if (url) return { baseUrl: url, customized: true }
-    }
+    return crypto.randomUUID()
   } catch {
-    // localStorage indisponível: usa a padrão.
-  }
-  return { baseUrl: DEFAULT_BASE_URL, customized: false }
-}
-
-/** Salva a URL base (localStorage). Silencioso em caso de falha. */
-export function saveBaseUrl(baseUrl: string): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, baseUrl)
-  } catch {
-    // localStorage indisponível (privado/quota): segue só em memória.
+    return `ia-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
   }
 }
 
-/** Remove a URL salva — volta para a padrão. */
-export function clearBaseUrl(): void {
-  try {
-    localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // nada a fazer.
-  }
+/** Nova entrada em branco, pronta para o painel preencher. */
+export function newLocalAiEntry(): LocalAiEntry {
+  return { id: newId(), name: '', baseUrl: '', agentId: null }
 }
 
 /**
@@ -105,6 +100,68 @@ export function normalizeBaseUrl(raw: string): string | undefined {
   }
 }
 
+/** Valida uma entrada vinda do localStorage; devolve null se inutilizável. */
+function sanitizeEntry(raw: unknown): LocalAiEntry | null {
+  if (typeof raw !== 'object' || raw === null) return null
+  const r = raw as Record<string, unknown>
+  const baseUrl = typeof r.baseUrl === 'string' ? normalizeBaseUrl(r.baseUrl) : undefined
+  if (!baseUrl) return null
+  const name = typeof r.name === 'string' && r.name.trim() ? r.name.trim() : 'IA local'
+  const agentId = typeof r.agentId === 'string' && getAgentById(r.agentId) ? r.agentId : null
+  const id = typeof r.id === 'string' && r.id ? r.id : newId()
+  return { id, name, baseUrl, agentId }
+}
+
+/**
+ * Lê o registro de IAs locais (localStorage). Migra a chave antiga
+ * ('hub:local-ai-url', endereço único) como primeira entrada, sem vínculo
+ * a especialista, para não perder a configuração atual. Nunca lança.
+ */
+export function loadRegistry(): LocalAiEntry[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        const entries = parsed.map(sanitizeEntry).filter((e): e is LocalAiEntry => e !== null)
+        if (entries.length > 0) return entries
+      }
+    }
+    // Migração: endereço único antigo → primeira entrada do registro.
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY)
+    if (legacy) {
+      const url = normalizeBaseUrl(legacy)
+      if (url) {
+        const migrated: LocalAiEntry[] = [
+          { id: newId(), name: 'IA local (importada)', baseUrl: url, agentId: null },
+        ]
+        saveRegistry(migrated)
+        return migrated
+      }
+    }
+  } catch {
+    // localStorage indisponível ou JSON inválido: registro vazio.
+  }
+  return []
+}
+
+/** Salva o registro inteiro (localStorage). Silencioso em caso de falha. */
+export function saveRegistry(entries: LocalAiEntry[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries))
+  } catch {
+    // localStorage indisponível (privado/quota): segue só em memória.
+  }
+}
+
+/** Encontra a entrada vinculada a um especialista (ou undefined). */
+export function getEntryForAgent(
+  registry: LocalAiEntry[],
+  agentId: string,
+): LocalAiEntry | undefined {
+  return registry.find((e) => e.agentId === agentId)
+}
+
 /**
  * Define quem atende, usando a MESMA decisão que o app já toma na
  * simulação: no modo automático, a heurística de palavras-chave
@@ -116,6 +173,21 @@ function resolveAgent(prompt: string, mode: 'auto' | 'manual', agentId: string |
     return getAgentById(agentId) ?? routeMessage(prompt)
   }
   return routeMessage(prompt)
+}
+
+/**
+ * Resolve para qual endereço a mensagem deve ir: o especialista decidido
+ * pelo hub (manual ou heurística) procurado no registro. Sem entrada
+ * vinculada a ele, devolve undefined — a mensagem fica na simulação.
+ */
+export function resolveEndpointUrl(
+  prompt: string,
+  mode: 'auto' | 'manual',
+  agentId: string | null,
+  registry: LocalAiEntry[],
+): string | undefined {
+  const agent = resolveAgent(prompt, mode, agentId)
+  return getEntryForAgent(registry, agent.id)?.baseUrl
 }
 
 function buildMessages(prompt: string, agent: Agent) {
@@ -134,10 +206,10 @@ export interface LocalCallResult {
 }
 
 /**
- * Envia o pedido (refinado ou original) para a IA central local.
- * Devolve a resposta real, ou `null` quando a IA local não respondeu
- * (offline, timeout, CORS, resposta fora do contrato) — aí quem chama
- * cai na simulação e avisa o usuário.
+ * Envia o pedido (refinado ou original) para o endereço escolhido
+ * (resolveEndpointUrl). Devolve a resposta real, ou `null` quando a IA
+ * local não respondeu (offline, timeout, CORS, resposta fora do contrato)
+ * — aí quem chama cai na simulação e avisa o usuário.
  */
 export async function callLocalAi(
   prompt: string,
@@ -183,7 +255,7 @@ export interface PingResult {
 }
 
 /**
- * Testa a conexão com as IAs locais: GET {baseUrl}/v1/models.
+ * Testa a conexão com UMA IA local: GET {baseUrl}/v1/models.
  * Qualquer resposta HTTP conta como online (mesmo 404: o servidor está
  * de pé); só erro de rede/CORS/timeout conta como offline.
  */

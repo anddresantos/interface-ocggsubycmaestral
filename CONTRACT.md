@@ -15,9 +15,38 @@ POST {baseUrl}/v1/chat/completions
 Content-Type: application/json
 ```
 
-- `{baseUrl}` é a URL que você configura no painel de conexão do app
-  (padrão: `http://localhost:8000`). Só a URL fica salva, em `localStorage`
-  (chave `hub:local-ai-url`) — não há banco de dados.
+- `{baseUrl}` é a URL de UMA das IAs locais que você cadastra no painel de
+  conexão do app. O registro completo fica salvo em `localStorage`, na chave
+  `hub:local-ai-endpoints`, como um array JSON:
+
+  ```json
+  [
+    {
+      "id": "uuid",
+      "name": "IA de textos",
+      "baseUrl": "http://localhost:8000",
+      "agentId": "textos"
+    },
+    {
+      "id": "uuid",
+      "name": "IA de código",
+      "baseUrl": "http://localhost:8001",
+      "agentId": "codigo"
+    }
+  ]
+  ```
+
+  | Campo     | Papel                                                                                                                                                                              |
+  | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `id`      | Identificador estável da entrada (UUID gerado pelo app).                                                                                                                           |
+  | `name`    | Nome dado por você, só para exibição no painel ("IA de textos").                                                                                                                   |
+  | `baseUrl` | URL base — os caminhos `/v1/...` são anexados a ela (sem `/` final).                                                                                                               |
+  | `agentId` | Especialista atendido por este endereço; deve ser um id de `src/lib/agents.ts` (`textos`, `codigo`, `dados`, `pesquisador`) ou `null` (entrada sem vínculo — não recebe chamadas). |
+
+  Migração: a chave antiga de endereço único (`hub:local-ai-url`) é importada
+  automaticamente como primeira entrada (nome "IA local (importada)", sem
+  vínculo a especialista) na primeira leitura do registro — a configuração
+  atual não se perde. Não há chaves de API, só nomes e URLs.
 
 ## Corpo da requisição
 
@@ -65,6 +94,25 @@ Papel de cada campo:
 O app lê apenas `choices[0].message.content` (texto, renderizado como texto
 simples — sem HTML/Markdown executável). Qualquer coisa fora dessa forma
 (erro HTTP, JSON inválido, `content` vazio) é tratada como falha.
+
+## Roteamento por especialista
+
+A mensagem enviada no hub vai para o endereço do ESPECIALISTA que atende:
+
+- Modo manual: o especialista escolhido no seletor.
+- Modo automático: o especialista decidido pela heurística da central
+  (palavras-chave em `src/lib/agents.ts`).
+
+O app procura no registro a entrada com `agentId` igual a esse especialista:
+
+- **Encontrou** → a chamada real vai para o `baseUrl` dessa entrada.
+- **Não encontrou** (ou a entrada não tem vínculo) → NÃO há chamada: o hub
+  usa direto a simulação com o badge âmbar. Cadastrar uma IA sem vínculo a
+  um especialista só faz sentido como teste de conexão.
+- **Achou e falhou** (offline/timeout/CORS/fora do contrato) → fallback
+  para a simulação, badge âmbar "IA local offline — resposta simulada".
+- Se duas entradas apontam para o mesmo especialista, vale a primeira da
+  lista (o painel avisa sobre o conflito).
 
 ## Fallback automático
 

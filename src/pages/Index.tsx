@@ -9,7 +9,13 @@ import { ExpertReply } from '@/components/ExpertReply'
 import { RefinementCard } from '@/components/RefinementCard'
 import { getAgentById, type Agent } from '@/lib/agents'
 import { generateReply } from '@/lib/agentSimulator'
-import { callLocalAi, loadBaseUrl, type ConnectionStatus } from '@/lib/localBridge'
+import {
+  callLocalAi,
+  loadRegistry,
+  resolveEndpointUrl,
+  type ConnectionStatus,
+  type LocalAiEntry,
+} from '@/lib/localBridge'
 import {
   refineMessage,
   loadLanguageMemory,
@@ -58,8 +64,8 @@ export default function Index() {
   /** Refino aguardando decisão do usuário (aceitar/editar/original). */
   const [pending, setPending] = useState<Refinement | null>(null)
   const [memory, setMemory] = useState<LanguageMemory>(() => loadLanguageMemory())
-  /** URL base das IAs locais do usuário (persistida em localStorage). */
-  const [baseUrl, setBaseUrl] = useState<string>(() => loadBaseUrl().baseUrl)
+  /** Registro das IAs locais do usuário (persistido em localStorage). */
+  const [registry, setRegistry] = useState<LocalAiEntry[]>(() => loadRegistry())
   /** Estado da conexão com as IAs locais — alimenta o indicador do hub. */
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('unknown')
   const idRef = useRef(1)
@@ -77,7 +83,8 @@ export default function Index() {
       //    finalText já é o pedido aceito/editado pelo usuário.
       // 2) Sem resposta (offline, timeout, CORS, fora do contrato) cai na
       //    simulação e o balão avisa ("IA local offline — resposta simulada").
-      const local = await callLocalAi(finalText, mode, agentId, baseUrl)
+      const endpointUrl = resolveEndpointUrl(finalText, mode, agentId, registry)
+      const local = endpointUrl ? await callLocalAi(finalText, mode, agentId, endpointUrl) : null
       let content: string
       let agent: Agent
       let source: HubMessage['source']
@@ -171,8 +178,9 @@ export default function Index() {
     setAgentId(nextAgentId)
   }
 
-  function handleBaseUrlChange(nextBaseUrl: string) {
-    setBaseUrl(nextBaseUrl)
+  /** Registro atualizado no painel de conexão — recarrega o estado de conexão. */
+  function handleRegistryChange(nextRegistry: LocalAiEntry[]) {
+    setRegistry(nextRegistry)
     setConnectionStatus('unknown')
   }
 
@@ -197,7 +205,7 @@ export default function Index() {
             <ConnectionSettingsDialog
               status={connectionStatus}
               onStatusChange={setConnectionStatus}
-              onBaseUrlChange={handleBaseUrlChange}
+              onRegistryChange={handleRegistryChange}
               open={settingsOpen}
               onOpenChange={setSettingsOpen}
             />

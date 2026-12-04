@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Plug } from 'lucide-react'
+import { Plug, Plus, Trash2, Pencil, Check, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Dialog,
   DialogContent,
@@ -13,14 +20,15 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import {
-  DEFAULT_BASE_URL,
-  clearBaseUrl,
-  loadBaseUrl,
-  pingLocalAi,
-  saveBaseUrl,
+  loadRegistry,
+  saveRegistry,
+  newLocalAiEntry,
   normalizeBaseUrl,
+  pingLocalAi,
   type ConnectionStatus,
+  type LocalAiEntry,
 } from '@/lib/localBridge'
+import { AGENTS } from '@/lib/agents'
 import { cn } from '@/lib/utils'
 
 const STATUS_META: Record<ConnectionStatus, { label: string; dot: string; text: string }> = {
@@ -61,22 +69,221 @@ export function ConnectionStatusIndicator({
   )
 }
 
+/** Rascunho de uma entrada: strings cruas; a URL só é normalizada ao salvar. */
+interface DraftEntry {
+  id: string
+  name: string
+  url: string
+  agentId: string // 'none' = sem vínculo
+}
+
+/** Estado do teste de UMA entrada. */
+type EntryPing =
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'online'; detail?: string }
+  | { state: 'offline'; detail?: string }
+
+const PING_META: Record<EntryPing['state'], { label: string; dot: string; text: string }> = {
+  idle: { label: 'não testado', dot: 'bg-white/30', text: 'text-white/40' },
+  checking: { label: 'testando…', dot: 'bg-amber-400 animate-pulse', text: 'text-amber-300' },
+  online: { label: 'online', dot: 'bg-emerald-400', text: 'text-emerald-300' },
+  offline: { label: 'offline', dot: 'bg-red-400', text: 'text-red-300' },
+}
+
+function toDrafts(entries: LocalAiEntry[]): DraftEntry[] {
+  return entries.map((e) => ({
+    id: e.id,
+    name: e.name,
+    url: e.baseUrl,
+    agentId: e.agentId ?? 'none',
+  }))
+}
+
+function draftToEntry(draft: DraftEntry): LocalAiEntry | null {
+  const baseUrl = normalizeBaseUrl(draft.url)
+  if (!baseUrl) return null
+  const name = draft.name.trim() || 'IA local'
+  return { id: draft.id, name, baseUrl, agentId: draft.agentId === 'none' ? null : draft.agentId }
+}
+
+/** Uma linha do registro em modo de edição (nome + URL + especialista). */
+function EntryEditor({
+  draft,
+  ping,
+  conflict,
+  onPatch,
+  onTest,
+  onRemove,
+}: {
+  draft: DraftEntry
+  ping: EntryPing
+  conflict: boolean
+  onPatch: (patch: Partial<DraftEntry>) => void
+  onTest: () => void
+  onRemove: () => void
+}) {
+  const pingMeta = PING_META[ping.state]
+  const detail = 'detail' in ping && ping.detail ? ping.detail : null
+  return (
+    <li className="rounded-xl border border-white/10 bg-white/5 p-3 space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`entry-name-${draft.id}`} className="text-white/70 text-xs">
+            Nome
+          </Label>
+          <Input
+            id={`entry-name-${draft.id}`}
+            value={draft.name}
+            onChange={(e) => onPatch({ name: e.target.value })}
+            placeholder="IA de textos"
+            autoComplete="off"
+            className="bg-white/5 border-white/10 text-white placeholder:text-white/30 h-9"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor={`entry-url-${draft.id}`} className="text-white/70 text-xs">
+            URL base
+          </Label>
+          <Input
+            id={`entry-url-${draft.id}`}
+            value={draft.url}
+            onChange={(e) => onPatch({ url: e.target.value })}
+            placeholder="http://localhost:8000"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            className="bg-white/5 border-white/10 text-white placeholder:text-white/30 h-9"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor={`entry-agent-${draft.id}`} className="text-white/70 text-xs">
+          Especialista atendido
+        </Label>
+        <Select value={draft.agentId} onValueChange={(v) => onPatch({ agentId: v })}>
+          <SelectTrigger
+            id={`entry-agent-${draft.id}`}
+            className="bg-white/5 border-white/10 text-white h-9 w-full"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="bg-black/95 border-white/10 text-white">
+            <SelectItem value="none">Nenhum (sem chamada real)</SelectItem>
+            {AGENTS.map((a) => (
+              <SelectItem key={a.id} value={a.id}>
+                {a.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {conflict && (
+          <p className="text-xs text-amber-300" role="alert">
+            Outra entrada já atende a este especialista — só a primeira da lista é usada.
+          </p>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={onTest}
+            disabled={ping.state === 'checking' || !draft.url.trim()}
+            className="bg-white/10 hover:bg-white/15 border border-white/10 text-white h-8"
+          >
+            Testar conexão
+          </Button>
+          <span
+            className={cn('inline-flex items-center gap-1.5 text-xs font-medium', pingMeta.text)}
+          >
+            <span
+              className={cn('w-2 h-2 rounded-full shrink-0', pingMeta.dot)}
+              aria-hidden="true"
+            />
+            {pingMeta.label}
+          </span>
+          {detail && <span className="text-xs text-white/50">{detail}</span>}
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={onRemove}
+          className="text-white/50 hover:text-red-300 hover:bg-red-500/10 h-8 w-8"
+          aria-label={`Remover ${draft.name.trim() || 'esta IA local'}`}
+          title="Remover esta IA local"
+        >
+          <Trash2 className="w-4 h-4" />
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+/** Uma linha do registro em modo leitura (nome, URL, especialista, status). */
+function EntryRow({
+  draft,
+  ping,
+  agentName,
+  onEdit,
+}: {
+  draft: DraftEntry
+  ping: EntryPing
+  agentName: string
+  onEdit: () => void
+}) {
+  const pingMeta = PING_META[ping.state]
+  const detail = 'detail' in ping && ping.detail ? ping.detail : null
+  return (
+    <li className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/5 p-3">
+      <span
+        className={cn('w-2 h-2 rounded-full shrink-0', pingMeta.dot)}
+        aria-hidden="true"
+        title={`Status: ${pingMeta.label}`}
+      />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-medium text-white truncate">
+          {draft.name.trim() || 'IA local'}
+          <span className="text-white/40 font-normal"> · {agentName}</span>
+        </p>
+        <p className="text-xs text-white/50 truncate">{draft.url || 'URL não configurada'}</p>
+        {detail && <p className="text-xs text-white/40 truncate">{detail}</p>}
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        onClick={onEdit}
+        className="text-white/60 hover:text-white hover:bg-white/10 h-8 w-8 shrink-0"
+        aria-label={`Editar ${draft.name.trim() || 'esta IA local'}`}
+      >
+        <Pencil className="w-4 h-4" />
+      </Button>
+    </li>
+  )
+}
+
 /**
- * Painel de conexão: engrenagem que abre o diálogo onde o usuário digita a
- * URL base das suas IAs locais (rodando na mesma máquina) e testa a conexão.
- * Só a URL e as preferências persistem (localStorage) — não há banco.
+ * Painel de conexão: engrenagem que abre o diálogo com o REGISTRO das IAs
+ * locais do usuário — várias entradas, cada uma com nome, URL base e (opcional)
+ * o especialista que ela atende. Cada entrada tem teste de conexão próprio;
+ * "Salvar" persiste a lista inteira no localStorage. Não há banco.
  */
 export function ConnectionSettingsDialog({
   status,
   onStatusChange,
-  onBaseUrlChange,
+  onRegistryChange,
   trigger,
   open,
   onOpenChange,
 }: {
   status: ConnectionStatus
   onStatusChange: (status: ConnectionStatus) => void
-  onBaseUrlChange?: (baseUrl: string) => void
+  onRegistryChange?: (registry: LocalAiEntry[]) => void
   trigger?: React.ReactNode
   /** Controle externo do diálogo (usado pelo hub via indicador de status). */
   open?: boolean
@@ -85,63 +292,82 @@ export function ConnectionSettingsDialog({
   const [internalOpen, setInternalOpen] = useState(false)
   const isOpen = open ?? internalOpen
   const setOpen = onOpenChange ?? setInternalOpen
-  const [urlDraft, setUrlDraft] = useState('')
-  const [testing, setTesting] = useState(false)
-  const [detail, setDetail] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<DraftEntry[]>([])
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [pings, setPings] = useState<Record<string, EntryPing>>({})
   const [error, setError] = useState<string | null>(null)
 
-  // Ao abrir, o rascunho parte da URL salva hoje.
+  // Ao abrir, o rascunho parte do registro salvo (com migração da chave antiga).
   useEffect(() => {
     if (isOpen) {
-      setUrlDraft(loadBaseUrl().baseUrl)
-      setDetail(null)
+      const entries = loadRegistry()
+      setDrafts(toDrafts(entries))
+      setEditingId(null)
+      setPings({})
       setError(null)
+      onRegistryChange?.(entries)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen])
 
-  async function handleTest() {
+  function updateDraft(id: string, patch: Partial<DraftEntry>) {
+    setDrafts((ds) => ds.map((d) => (d.id === id ? { ...d, ...patch } : d)))
+  }
+
+  function handleAdd() {
+    const entry = newLocalAiEntry()
+    setDrafts((ds) => [...ds, { id: entry.id, name: entry.name, url: '', agentId: 'none' }])
+    setEditingId(entry.id)
+  }
+
+  function handleRemove(id: string) {
+    setDrafts((ds) => ds.filter((d) => d.id !== id))
+    setEditingId((cur) => (cur === id ? null : cur))
+    setPings((p) => {
+      const { [id]: _removed, ...rest } = p
+      return rest
+    })
+  }
+
+  async function handleTest(draft: DraftEntry) {
     setError(null)
-    setDetail(null)
-    const normalized = normalizeBaseUrl(urlDraft)
+    const normalized = normalizeBaseUrl(draft.url)
     if (!normalized) {
-      setError('URL inválida — use algo como http://localhost:8000')
+      setPings((p) => ({ ...p, [draft.id]: { state: 'offline', detail: 'URL inválida' } }))
       return
     }
-    setTesting(true)
-    onStatusChange('checking')
-    try {
-      const result = await pingLocalAi(normalized)
-      onStatusChange(result.status)
-      setDetail(
-        result.status === 'online'
-          ? (result.detail ?? 'Conectado — suas IAs locais responderam.')
-          : (result.detail ?? 'Sem resposta nesse endereço.'),
-      )
-    } finally {
-      setTesting(false)
-    }
+    setPings((p) => ({ ...p, [draft.id]: { state: 'checking' } }))
+    const result = await pingLocalAi(normalized)
+    setPings((p) => ({ ...p, [draft.id]: { state: result.status, detail: result.detail } }))
+    onStatusChange(result.status)
   }
 
   function handleSave() {
-    const normalized = normalizeBaseUrl(urlDraft)
-    if (!normalized) {
-      setError('URL inválida — use algo como http://localhost:8000')
-      return
+    // Normaliza tudo; alguma entrada inválida bloqueia o salvamento.
+    const entries: LocalAiEntry[] = []
+    for (const draft of drafts) {
+      const entry = draftToEntry(draft)
+      if (!entry) {
+        setError(
+          `URL inválida em "${draft.name.trim() || 'entrada sem nome'}" — use algo como http://localhost:8000`,
+        )
+        return
+      }
+      entries.push(entry)
     }
-    saveBaseUrl(normalized)
-    onBaseUrlChange?.(normalized)
+    saveRegistry(entries)
+    setError(null)
+    onRegistryChange?.(entries)
     setOpen(false)
   }
 
-  function handleReset() {
-    clearBaseUrl()
-    setUrlDraft(DEFAULT_BASE_URL)
-    onBaseUrlChange?.(DEFAULT_BASE_URL)
-    setError(null)
-    setDetail(null)
-  }
-
   const meta = STATUS_META[status]
+
+  /** Especialistas já vinculados por outra entrada (para avisar conflito). */
+  function isConflicting(draft: DraftEntry): boolean {
+    if (draft.agentId === 'none') return false
+    return drafts.some((d) => d.id !== draft.id && d.agentId === draft.agentId)
+  }
 
   return (
     <Dialog open={isOpen} onOpenChange={setOpen}>
@@ -157,59 +383,74 @@ export function ConnectionSettingsDialog({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="bg-black/90 backdrop-blur-xl border-white/10 rounded-2xl text-white sm:max-w-md">
+      <DialogContent className="bg-black/90 backdrop-blur-xl border-white/10 rounded-2xl text-white sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="text-white">Conexão com suas IAs locais</DialogTitle>
           <DialogDescription className="text-white/60">
-            As IAs auxiliares rodam no seu computador. O app chama direto o endereço abaixo no
-            formato OpenAI-compatible (veja CONTRACT.md). Se ninguém responder, o hub cai na
-            simulação — nada quebra.
+            Cadastre um endereço para cada IA auxiliar rodando no seu computador. O app chama direto
+            cada endereço no formato OpenAI-compatible (veja CONTRACT.md). Se ninguém responder, o
+            hub cai na simulação — nada quebra.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <Label htmlFor="local-ai-url" className="text-white/80">
-              URL base das suas IAs
-            </Label>
-            <Input
-              id="local-ai-url"
-              value={urlDraft}
-              onChange={(e) => setUrlDraft(e.target.value)}
-              placeholder={DEFAULT_BASE_URL}
-              inputMode="url"
-              autoComplete="off"
-              spellCheck={false}
-              className="bg-white/5 border-white/10 text-white placeholder:text-white/30"
-            />
-            {error && (
-              <p className="text-xs text-red-300" role="alert">
-                {error}
-              </p>
-            )}
-          </div>
+          {drafts.length === 0 && (
+            <p className="text-sm text-white/50 rounded-xl border border-dashed border-white/15 p-4 text-center">
+              Nenhuma IA local cadastrada. Adicione um endereço para chamar suas IAs reais — sem
+              cadastro, o hub usa apenas a simulação.
+            </p>
+          )}
 
-          <div className="flex items-center gap-2">
+          <ul className="space-y-3 max-h-[45vh] overflow-y-auto pr-1">
+            {drafts.map((draft) =>
+              editingId === draft.id ? (
+                <EntryEditor
+                  key={draft.id}
+                  draft={draft}
+                  ping={pings[draft.id] ?? { state: 'idle' }}
+                  conflict={isConflicting(draft)}
+                  onPatch={(patch) => updateDraft(draft.id, patch)}
+                  onTest={() => void handleTest(draft)}
+                  onRemove={() => handleRemove(draft.id)}
+                />
+              ) : (
+                <EntryRow
+                  key={draft.id}
+                  draft={draft}
+                  ping={pings[draft.id] ?? { state: 'idle' }}
+                  agentName={
+                    draft.agentId === 'none'
+                      ? 'sem especialista vinculado'
+                      : (AGENTS.find((a) => a.id === draft.agentId)?.name ?? 'sem especialista')
+                  }
+                  onEdit={() => setEditingId(draft.id)}
+                />
+              ),
+            )}
+          </ul>
+
+          {editingId === null || !drafts.some((d) => d.id === editingId) ? (
             <Button
+              type="button"
               variant="secondary"
               size="sm"
-              onClick={handleTest}
-              disabled={testing || !urlDraft.trim()}
+              onClick={handleAdd}
               className="bg-white/10 hover:bg-white/15 border border-white/10 text-white"
             >
-              {testing ? 'Testando…' : 'Testar conexão'}
+              <Plus className="w-4 h-4" />
+              Adicionar IA local
             </Button>
-            <span className={cn('inline-flex items-center gap-1.5 text-xs font-medium', meta.text)}>
-              <span className={cn('w-2 h-2 rounded-full shrink-0', meta.dot)} aria-hidden="true" />
-              {meta.label}
-            </span>
-          </div>
+          ) : null}
 
-          {detail && <p className="text-xs text-white/50">{detail}</p>}
+          {error && (
+            <p className="text-xs text-red-300" role="alert">
+              {error}
+            </p>
+          )}
 
           <p className="text-xs text-white/40">
-            Só a URL fica salva neste navegador (localStorage). O histórico de conversas continua
-            volátil — não há banco de dados.
+            Só nomes e URLs ficam salvos neste navegador (localStorage) — sem chaves de API, sem
+            banco de dados. O histórico de conversas continua volátil.
           </p>
         </div>
 
@@ -217,19 +458,30 @@ export function ConnectionSettingsDialog({
           <Button
             variant="ghost"
             size="sm"
-            onClick={handleReset}
+            onClick={() => {
+              setDrafts(toDrafts(loadRegistry()))
+              setEditingId(null)
+              setError(null)
+            }}
             className="text-white/60 hover:text-white hover:bg-white/10"
           >
-            Voltar ao padrão
+            <X className="w-4 h-4" />
+            Descartar mudanças
           </Button>
           <Button
             size="sm"
             onClick={handleSave}
             className="bg-indigo-500 hover:bg-indigo-600 text-white"
           >
-            Salvar URL
+            <Check className="w-4 h-4" />
+            Salvar registro
           </Button>
         </DialogFooter>
+
+        {/* status permanece acessível para o rodapé/indicador externo */}
+        <span className="sr-only" aria-live="polite">
+          {meta.label}
+        </span>
       </DialogContent>
     </Dialog>
   )
