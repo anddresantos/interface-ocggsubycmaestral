@@ -5,8 +5,16 @@ import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import { HubChatInput } from '@/components/HubChatInput'
 import { ExpertReply } from '@/components/ExpertReply'
+import { RefinementCard } from '@/components/RefinementCard'
 import { getAgentById, type Agent } from '@/lib/agents'
 import { generateReply } from '@/lib/agentSimulator'
+import {
+  refineMessage,
+  loadLanguageMemory,
+  learnFromEdit,
+  type LanguageMemory,
+  type Refinement,
+} from '@/lib/languageRefiner'
 
 const QUICK_ACTIONS = [
   { icon: Bot, label: 'Resumir um texto' },
@@ -28,12 +36,14 @@ interface HubMessage {
   text: string
   agent?: Agent
   routedByHub?: boolean
+  /** Como o pedido chegou ao especialista (só em balões de especialista). */
+  refinedByHub?: boolean
 }
 
 const GREETING: HubMessage = {
   id: 0,
   kind: 'assistant',
-  text: 'Olá! Sou a IA central. Escreva sua mensagem e eu orquestro a resposta com o especialista mais adequado — ou escolha um diretamente no campo abaixo.',
+  text: 'Olá! Sou a IA central. Escreva sua mensagem e eu orquestro a resposta com o especialista mais adequado — ou escolha um diretamente no campo abaixo. Antes de despachar, eu também refino a linguagem do seu pedido, se você quiser.',
 }
 
 export default function Index() {
@@ -41,15 +51,18 @@ export default function Index() {
   const [mode, setMode] = useState<'auto' | 'manual'>('auto')
   const [agentId, setAgentId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** Refino aguardando decisão do usuário (aceitar/editar/original). */
+  const [pending, setPending] = useState<Refinement | null>(null)
+  const [memory, setMemory] = useState<LanguageMemory>(() => loadLanguageMemory())
   const idRef = useRef(1)
 
-  async function handleSend(text: string) {
+  async function handleSubmit(finalText: string, opts: { refined: boolean; userText: string }) {
     if (busy) return
     setBusy(true)
-    const userMsg: HubMessage = { id: idRef.current++, kind: 'user', text }
+    const userMsg: HubMessage = { id: idRef.current++, kind: 'user', text: opts.userText }
     setMessages((m) => [...m, userMsg])
     try {
-      const reply = await generateReply(text, mode, agentId)
+      const reply = await generateReply(finalText, mode, agentId)
       const agent = getAgentById(reply.agentId)
       if (!agent) throw new Error('Especialista desconhecido')
       setMessages((m) => [
@@ -60,6 +73,7 @@ export default function Index() {
           text: reply.content,
           agent,
           routedByHub: mode === 'auto',
+          refinedByHub: opts.refined,
         },
       ])
     } catch {
@@ -73,7 +87,50 @@ export default function Index() {
       ])
     } finally {
       setBusy(false)
+      setPending(null)
     }
+  }
+
+  async function handleSend(text: string) {
+    if (busy || pending) return
+    setBusy(true)
+    try {
+      const refinement = await refineMessage(text, memory)
+      setPending(refinement)
+    } catch {
+      // Refino falhou (simulação): segue com a mensagem original.
+      await handleSubmit(text, { refined: false, userText: text })
+      return
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** Usuário aceitou o refino (editado ou não). */
+  function handleAcceptRefinement(editedText: string, wasEdited: boolean) {
+    if (!pending) return
+    // Aprendizado local: compara o refino da central com o texto editado —
+    // termos removidos viram "evitados", termos adicionados viram os
+    // preferidos. Vale para os próximos refinamentos da sessão.
+    if (wasEdited) {
+      setMemory((m) => learnFromEdit(pending.refined, editedText, m))
+    }
+    const refinement = pending
+    setPending(null)
+    handleSubmit(editedText, { refined: true, userText: refinement.original })
+  }
+
+  /** Usuário escolheu enviar a mensagem original sem refino. */
+  function handleUseOriginal() {
+    if (!pending) return
+    const original = pending.original
+    setPending(null)
+    handleSubmit(original, { refined: false, userText: original })
+  }
+
+  /** Usuário cancelou o refino: volta ao campo, nada é enviado. */
+  function handleCancelRefinement() {
+    setPending(null)
   }
 
   function handleModeChange(nextMode: 'auto' | 'manual', nextAgentId: string | null) {
@@ -110,6 +167,7 @@ export default function Index() {
                 agent={msg.agent}
                 content={msg.text}
                 routedByHub={msg.routedByHub}
+                refinedByHub={msg.refinedByHub}
               />
             ) : (
               <div key={msg.id} className="flex gap-3 md:gap-4 max-w-4xl">
@@ -122,10 +180,19 @@ export default function Index() {
               </div>
             ),
           )}
+          {pending && (
+            <RefinementCard
+              refinement={pending}
+              busy={busy}
+              onAccept={handleAcceptRefinement}
+              onUseOriginal={handleUseOriginal}
+              onCancel={handleCancelRefinement}
+            />
+          )}
           {busy && (
             <div className="flex items-center gap-2 text-sm text-white/50 pl-11">
               <span className="w-2 h-2 rounded-full bg-indigo-400 animate-pulse" />
-              A IA central está orquestrando a resposta…
+              A IA central está refinando seu pedido…
             </div>
           )}
         </div>
@@ -138,7 +205,7 @@ export default function Index() {
             agentId={agentId}
             onModeChange={handleModeChange}
             onSend={handleSend}
-            busy={busy}
+            busy={busy || Boolean(pending)}
           />
         </div>
 
@@ -149,7 +216,7 @@ export default function Index() {
               <Button
                 key={action.label}
                 variant="secondary"
-                disabled={busy}
+                disabled={busy || Boolean(pending)}
                 onClick={() => handleSend(action.label)}
                 className="rounded-full bg-white/5 hover:bg-white/10 border border-white/5 text-white/80 h-10 px-5 gap-2 transition-all hover:scale-105"
               >
@@ -195,7 +262,7 @@ export default function Index() {
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       >
-                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2 2z" />
                       </svg>
                     </div>
                     <div>

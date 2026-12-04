@@ -1,4 +1,4 @@
-import { Sparkles } from 'lucide-react'
+import { Sparkles, Wand2, MessageCircle } from 'lucide-react'
 import type { Agent } from '@/lib/agents'
 import { AgentAvatar } from '@/components/AgentAvatar'
 
@@ -7,14 +7,17 @@ interface ExpertReplyProps {
   content: string
   /** No modo automático: indica sutilmente que a central escolheu o especialista. */
   routedByHub?: boolean
+  /** Como o pedido chegou ao especialista: refinado pela central ou original do usuário. */
+  refinedByHub?: boolean
 }
 
 /**
  * Balão de resposta de uma IA especialista no hub: avatar + nome do
- * especialista que atendeu e, no modo automático, a indicação de que
- * a IA central o escolheu ("roteado pela IA central").
+ * especialista que atendeu, indicação de que a IA central o escolheu
+ * (modo automático) e se atendeu ao pedido REFINADO pela central ou à
+ * mensagem ORIGINAL do usuário.
  */
-export function ExpertReply({ agent, content, routedByHub }: ExpertReplyProps) {
+export function ExpertReply({ agent, content, routedByHub, refinedByHub }: ExpertReplyProps) {
   const Icon = agent.icon
 
   return (
@@ -32,6 +35,21 @@ export function ExpertReply({ agent, content, routedByHub }: ExpertReplyProps) {
               escolhido pela IA central
             </span>
           )}
+          {refinedByHub !== undefined && (
+            <span
+              className={cnRefinedBadge(refinedByHub)}
+              title={
+                refinedByHub
+                  ? 'A IA central refinou seu pedido antes de despachar'
+                  : 'O especialista recebeu sua mensagem sem refino'
+              }
+            >
+              {refinedByHub ? <Wand2 className="w-3 h-3" /> : <MessageCircle className="w-3 h-3" />}
+              {refinedByHub
+                ? 'respondeu ao pedido refinado pela central'
+                : 'respondeu ao seu texto original'}
+            </span>
+          )}
         </div>
 
         <div className="rounded-2xl rounded-tl-sm bg-white/5 border border-white/5 px-5 py-3.5 text-[15px] leading-relaxed text-white/90">
@@ -44,4 +62,10 @@ export function ExpertReply({ agent, content, routedByHub }: ExpertReplyProps) {
       </div>
     </div>
   )
+}
+
+function cnRefinedBadge(refinedByHub: boolean): string {
+  return refinedByHub
+    ? 'inline-flex items-center gap-1 rounded-full bg-emerald-500/10 border border-emerald-400/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300'
+    : 'inline-flex items-center gap-1 rounded-full bg-white/5 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-white/60'
 }
