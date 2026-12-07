@@ -1,15 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import {
-  Brain,
-  Plus,
-  Home,
-  Globe,
-  Folder,
-  Clock,
-  Settings,
-  Sparkles,
-  ChevronDown,
-} from 'lucide-react'
+import { Brain, Plus, Home, Globe, Folder, Settings, Sparkles, ChevronDown } from 'lucide-react'
 import {
   Sidebar,
   SidebarContent,
@@ -25,18 +15,12 @@ import {
 } from '@/components/ui/sidebar'
 import { Button } from '@/components/ui/button'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { SidebarHistory } from '@/components/SidebarHistory'
 import { cn } from '@/lib/utils'
 
 const FOLDERS = [
   { id: '1', title: 'Selasa', icon: Folder },
   { id: '2', title: 'Analytica ideas', icon: Folder },
-]
-
-const HISTORY = [
-  { id: 'h1', title: 'Poem of the past', icon: Clock },
-  { id: 'h2', title: 'Assistance request', icon: Clock },
-  { id: 'h3', title: 'What is this?', icon: Clock },
-  { id: 'h4', title: 'Analytica ideas', icon: Clock },
 ]
 
 export function AppSidebar() {
@@ -104,26 +88,7 @@ export function AppSidebar() {
           </SidebarGroupContent>
         </SidebarGroup>
 
-        <SidebarGroup>
-          <SidebarGroupLabel className="text-white/40">History</SidebarGroupLabel>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {HISTORY.map((item) => (
-                <SidebarMenuItem key={item.id}>
-                  <SidebarMenuButton
-                    asChild
-                    isActive={location.pathname === '/chat/1' && item.id === 'h2'}
-                  >
-                    <Link to="/chat/1" className="text-white/70">
-                      <item.icon className="w-4 h-4" />
-                      <span>{item.title}</span>
-                    </Link>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              ))}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+        <SidebarHistory />
       </SidebarContent>
 
       <SidebarFooter className="p-4 space-y-4">

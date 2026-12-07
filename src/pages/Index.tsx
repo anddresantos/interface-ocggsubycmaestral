@@ -9,6 +9,7 @@ import { ExpertReply } from '@/components/ExpertReply'
 import { RefinementCard } from '@/components/RefinementCard'
 import { getAgentById, type Agent } from '@/lib/agents'
 import { generateReply } from '@/lib/agentSimulator'
+import { addConversation } from '@/lib/conversationHistory'
 import {
   callLocalAi,
   loadRegistry,
@@ -116,6 +117,8 @@ export default function Index() {
           source,
         },
       ])
+      // Registra a conversa no histórico, no grupo do especialista que atendeu.
+      addConversation(opts.userText, agent.id)
     } catch {
       setMessages((m) => [
         ...m,
