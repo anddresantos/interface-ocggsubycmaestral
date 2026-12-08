@@ -100,8 +100,9 @@ simples — sem HTML/Markdown executável). Qualquer coisa fora dessa forma
 A mensagem enviada no hub vai para o endereço do ESPECIALISTA que atende:
 
 - Modo manual: o especialista escolhido no seletor.
-- Modo automático: o especialista decidido pela heurística da central
-  (palavras-chave em `src/lib/agents.ts`).
+- Modo automático: o especialista decidido pela IA central (campo `agentId`
+  da resposta de refino, se válido) ou, sem ela, pela heurística de
+  palavras-chave em `src/lib/agents.ts`.
 
 O app procura no registro a entrada com `agentId` igual a esse especialista:
 
@@ -113,6 +114,97 @@ O app procura no registro a entrada com `agentId` igual a esse especialista:
   para a simulação, badge âmbar "IA local offline — resposta simulada".
 - Se duas entradas apontam para o mesmo especialista, vale a primeira da
   lista (o painel avisa sobre o conflito).
+
+## IA central (refino do pedido — ex.: Maetral)
+
+Além das auxiliares, o painel de conexão tem uma entrada separada para a **IA
+central** — a sua Maetral. Ela NÃO responde no chat: quem responde continuam
+sendo as auxiliares. A central é chamada ANTES, para **refinar o pedido** e,
+no Modo automático, escolher o especialista.
+
+### Persistência
+
+`localStorage`, chave `hub:central-ai`, JSON com dois campos:
+
+```json
+{ "name": "Maetral", "baseUrl": "http://localhost:9000" }
+```
+
+| Campo     | Papel                                                            |
+| --------- | ---------------------------------------------------------------- |
+| `name`    | Nome dado por você (padrão "Maetral"), usado no badge do cartão. |
+| `baseUrl` | URL base da central (mesmo formato das auxiliares).              |
+
+Remover a entrada (ou não cadastrar nenhuma) faz o app voltar 100% à
+heurística simulada de refino — nada mais muda.
+
+### Chamada de refino
+
+Mesmo endpoint OpenAI-compatible das auxiliares, com timeout de 8s:
+
+```
+POST {baseUrl}/v1/chat/completions
+Content-Type: application/json
+```
+
+```json
+{
+  "model": "hub-central",
+  "messages": [
+    {
+      "role": "system",
+      "content": "Você é a IA central de um hub multi-agente. … Responda SOMENTE com um JSON … {\"refined\": \"…\", \"agentId\": \"…\"} …"
+    },
+    { "role": "user", "content": "<pedido do usuário>" }
+  ],
+  "temperature": 0.3
+}
+```
+
+### Prompt de sistema enviado pelo app (exemplo real)
+
+```
+Você é a IA central de um hub multi-agente. Antes de despachar o pedido do usuário para uma IA auxiliar especialista, refine-o: reescreva o pedido em linguagem técnica e precisa, mantendo TODA a intenção original, em português.
+
+Responda SOMENTE com um JSON (sem texto antes ou depois) neste formato:
+{"refined": "<pedido refinado>", "agentId": "<id do especialista mais adequado ou null>"}
+
+Especialistas disponíveis para "agentId": "textos" (Especialista em Textos — …); "codigo" (…); "dados" (…); "pesquisador" (…).
+No campo "refined", preserve o pedido completo do usuário; deixe-o mais claro e específico, sem responder ao pedido. Se não tiver certeza do especialista, use null.
+```
+
+(a lista de especialistas vem viva de `src/lib/agents.ts`.)
+
+### Formato da resposta da central
+
+```json
+{
+  "choices": [
+    {
+      "message": {
+        "role": "assistant",
+        "content": "{\"refined\": \"Redigir um texto de divulgação para a loja virtual…\", \"agentId\": \"textos\"}"
+      }
+    }
+  ]
+}
+```
+
+`content` deve conter um JSON com:
+
+| Campo     | Obrigatório | Papel                                                                                                                   |
+| --------- | ----------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `refined` | sim         | Pedido do usuário reescrito em linguagem técnica (texto a exibir no cartão de refino).                                  |
+| `agentId` | não         | Id de um especialista (`textos`, `codigo`, `dados`, `pesquisador`) para o Modo automático; `null` se não tiver certeza. |
+
+Parsing tolerante: o app aceita o JSON puro, dentro de bloco `json … ` ou
+embutido em texto; `refinedText`/`texto` são aceitos como nomes alternativos
+do campo de texto, e `agent` como alternativo de `agentId`. Se vier texto
+livre sem JSON nenhum, o texto inteiro é usado como pedido refinado (escolha
+de especialista cai na heurística). Se nada for aproveitável (fora do
+contrato, erro HTTP, timeout, CORS), o refino cai na heurística simulada —
+sem quebrar o fluxo. O cartão de refino mostra um badge com a origem:
+**"refinado pela Maetral"** (verde) ou **"refinamento simulado"** (âmbar).
 
 ## Fallback automático
 
@@ -155,3 +247,8 @@ simulação que já existia e o balão de resposta mostra o aviso
 3. Envie uma mensagem no hub. Com o servidor de pé, a resposta real aparece no
    balão marcada **"resposta da IA local"**; com ele parado, o balão marca
    **"IA local offline — resposta simulada"**.
+
+4. (Opcional) Cadastre também a IA central: seção "IA central" no painel de
+   conexão, URL base (ex.: `http://localhost:9000`) e **Testar conexão** dela.
+   Com ela online, o cartão de refino mostra **"refinado pela Maetral"** (o
+   nome que você der); com ela offline, **"refinamento simulado"**.

@@ -14,6 +14,12 @@ import {
   type LanguageMemory,
   type Refinement,
 } from '@/lib/languageRefiner'
+import {
+  agentForRefinement,
+  loadCentralAi,
+  refineWithCentralAi,
+  DEFAULT_CENTRAL_NAME,
+} from '@/lib/centralAi'
 
 /**
  * Estado e fluxo de UMA conversa do hub — exatamente o mesmo da página
@@ -122,10 +128,29 @@ export function useHubConversation(options: {
     if (busy || pending) return
     setBusy(true)
     try {
-      const refinement = await refineMessage(text, memory)
-      setPending(refinement)
+      // ORIGEM DO REFINO — em ordem de preferência:
+      // 1) IA CENTRAL real do usuário (Maetral ou o nome dado), chamada
+      //    OpenAI-compatible (contrato em centralAi.ts / CONTRACT.md). Se
+      //    ela indicar um especialista válido, ele sobrepõe a heurística.
+      // 2) Fallback ininterrupto: central ausente/offline/timeout/resposta
+      //    fora do formato → heurística simulada de languageRefiner.ts.
+      //    O cartão mostra um badge dizendo de onde veio o refino.
+      const central = loadCentralAi()
+      const fromCentral = central ? await refineWithCentralAi(central, text) : null
+      if (fromCentral && central) {
+        setPending({
+          original: text,
+          refined: fromCentral.refined,
+          agentId: agentForRefinement(text, fromCentral.agentId),
+          source: 'central-ai',
+          centralName: central.name,
+        })
+        return
+      }
+      const heuristic = await refineMessage(text, memory)
+      setPending({ ...heuristic, source: 'simulated' })
     } catch {
-      // Refino falhou (simulação): segue com a mensagem original.
+      // Refino falhou de vez: segue com a mensagem original, sem travar.
       await handleSubmit(text, { refined: false, userText: text })
       return
     } finally {

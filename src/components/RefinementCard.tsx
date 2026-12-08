@@ -4,7 +4,12 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { getAgentById } from '@/lib/agents'
 import type { Refinement } from '@/lib/languageRefiner'
-import { Sparkles, Pencil, X, SendHorizontal, PenLine } from 'lucide-react'
+import { Sparkles, Pencil, X, SendHorizontal, PenLine, BrainCircuit, Bot } from 'lucide-react'
+
+/** Rótulo do badge que diz de onde veio o refino. */
+const CENTRAL_BADGE_PREFIX = 'refinado pela'
+/** Nome padrão quando o refino não carrega o nome da central. */
+export const FALLBACK_CENTRAL_NAME = 'IA central'
 
 interface RefinementCardProps {
   refinement: Refinement
@@ -63,6 +68,17 @@ export function RefinementCard({
         <span className="text-xs text-white/50">
           Antes de despachar, a central adapta seu pedido ao especialista.
         </span>
+        {refinement.source === 'central-ai' ? (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-400/30 px-2.5 py-1 text-[11px] font-medium text-emerald-300">
+            <BrainCircuit className="w-3.5 h-3.5" />
+            {`${CENTRAL_BADGE_PREFIX} ${refinement.centralName ?? FALLBACK_CENTRAL_NAME}`}
+          </span>
+        ) : (
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-amber-500/10 border border-amber-400/30 px-2.5 py-1 text-[11px] font-medium text-amber-300">
+            <Bot className="w-3.5 h-3.5" />
+            Refinamento simulado
+          </span>
+        )}
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">

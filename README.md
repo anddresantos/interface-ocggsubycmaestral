@@ -50,6 +50,14 @@ Cada IA (ou grupo de IAs atrás de um mesmo servidor) é uma **entrada** no pain
 
 **CORS é obrigatório:** a chamada vem do navegador, então o servidor de cada IA precisa responder com `Access-Control-Allow-Origin` liberado (no exemplo do CONTRACT.md isso já vem configurado no FastAPI).
 
+### IA central (opcional — ex. Maetral)
+
+No mesmo painel há uma seção separada **"IA central"**: nome (padrão "Maetral") + URL base, com o mesmo **Testar conexão** individual. Ela não responde no chat — é chamada ANTES, para **refinar** o seu pedido (e, no Modo automático, escolher o especialista). Formato esperado da resposta e prompt enviado estão no [CONTRACT.md](./CONTRACT.md), seção "IA central".
+
+- **Cadastrada e online** → o cartão de refino mostra o badge verde **"refinado pela Maetral"** (o nome que você der).
+- **Sem cadastro, offline ou fora do formato** → refino pela heurística simulada, com badge âmbar **"refinamento simulado"** — o fluxo não quebra.
+- Sem IA central, tudo funciona exatamente como antes.
+
 ## 6. Quando as IAs migrarem de servidor
 
 Hoje tudo roda na sua máquina; amanhã, em servidores diferentes. Nada muda no app: **edite a URL base de cada entrada no painel** e pronto. Nessa migração, prefira **https** nas novas URLs — mantém o app hospedado funcionando sem bloqueio do navegador.

@@ -19,6 +19,14 @@ export interface Refinement {
   refined: string
   /** Especialista previsto para o pedido (mesma heurística do modo automático). */
   agentId: string
+  /**
+   * De onde veio o refino: a IA central REAL do usuário (contrato
+   * OpenAI-compatible, ver centralAi.ts / CONTRACT.md) ou a heurística
+   * simulada deste arquivo (fallback). O cartão mostra um badge por origem.
+   */
+  source?: 'central-ai' | 'simulated'
+  /** Nome da IA central que produziu o refino (para o badge do cartão). */
+  centralName?: string
 }
 
 /**

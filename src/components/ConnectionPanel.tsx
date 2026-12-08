@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Plug, Plus, Trash2, Pencil, Check, X } from 'lucide-react'
+import { Plug, Plus, Trash2, Pencil, Check, X, Crown } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -28,6 +28,13 @@ import {
   type ConnectionStatus,
   type LocalAiEntry,
 } from '@/lib/localBridge'
+import {
+  loadCentralAi,
+  saveCentralAi,
+  pingCentralAi,
+  DEFAULT_CENTRAL_NAME,
+  type CentralAiConfig,
+} from '@/lib/centralAi'
 import { AGENTS } from '@/lib/agents'
 import { cn } from '@/lib/utils'
 
@@ -295,13 +302,24 @@ export function ConnectionSettingsDialog({
   const [drafts, setDrafts] = useState<DraftEntry[]>([])
   const [editingId, setEditingId] = useState<string | null>(null)
   const [pings, setPings] = useState<Record<string, EntryPing>>({})
+  const [central, setCentral] = useState<CentralAiConfig | null>(null)
+  const [centralDraft, setCentralDraft] = useState({ name: '', url: '' })
+  const [centralEditing, setCentralEditing] = useState(false)
+  const [centralPing, setCentralPing] = useState<EntryPing>({ state: 'idle' })
+  const [centralRemoving, setCentralRemoving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Ao abrir, o rascunho parte do registro salvo (com migração da chave antiga).
+  // Ao abrir, o rascunho parte do que está salvo (registro + IA central).
   useEffect(() => {
     if (isOpen) {
       const entries = loadRegistry()
+      const savedCentral = loadCentralAi()
       setDrafts(toDrafts(entries))
+      setCentral(savedCentral)
+      setCentralDraft({ name: savedCentral?.name ?? '', url: savedCentral?.baseUrl ?? '' })
+      setCentralEditing(!savedCentral)
+      setCentralRemoving(false)
+      setCentralPing({ state: 'idle' })
       setEditingId(null)
       setPings({})
       setError(null)
@@ -327,6 +345,40 @@ export function ConnectionSettingsDialog({
       const { [id]: _removed, ...rest } = p
       return rest
     })
+  }
+
+  async function handleTestCentral() {
+    setError(null)
+    const normalized = normalizeBaseUrl(centralDraft.url)
+    if (!normalized) {
+      setCentralPing({ state: 'offline', detail: 'URL inválida' })
+      return
+    }
+    setCentralPing({ state: 'checking' })
+    const result = await pingCentralAi(normalized)
+    setCentralPing({ state: result.status, detail: result.detail })
+  }
+
+  function handleSaveCentral(): boolean {
+    // Removida ou campos vazios: apaga do localStorage — o fluxo volta
+    // 100% à heurística simulada, como se nunca tivesse sido cadastrada.
+    if (centralRemoving || (!centralDraft.url.trim() && !centralDraft.name.trim())) {
+      saveCentralAi(null)
+      setCentral(null)
+      return true
+    }
+    const baseUrl = normalizeBaseUrl(centralDraft.url)
+    if (!baseUrl) {
+      setError('URL inválida na IA central — use algo como http://localhost:9000')
+      return false
+    }
+    const config: CentralAiConfig = {
+      name: centralDraft.name.trim() || DEFAULT_CENTRAL_NAME,
+      baseUrl,
+    }
+    saveCentralAi(config)
+    setCentral(config)
+    return true
   }
 
   async function handleTest(draft: DraftEntry) {
@@ -358,7 +410,7 @@ export function ConnectionSettingsDialog({
     saveRegistry(entries)
     setError(null)
     onRegistryChange?.(entries)
-    setOpen(false)
+    if (handleSaveCentral()) setOpen(false)
   }
 
   const meta = STATUS_META[status]
@@ -394,6 +446,166 @@ export function ConnectionSettingsDialog({
         </DialogHeader>
 
         <div className="space-y-4 py-2">
+          {/* ── IA CENTRAL (orquestradora — refina o pedido) ────────── */}
+          <section
+            aria-labelledby="central-ai-heading"
+            className="rounded-xl border border-indigo-400/20 bg-indigo-500/5 p-3 space-y-3"
+          >
+            <div className="flex items-center gap-2">
+              <Crown className="w-4 h-4 text-indigo-300" aria-hidden="true" />
+              <h3
+                id="central-ai-heading"
+                className="text-xs font-semibold uppercase tracking-wide text-indigo-300"
+              >
+                IA central
+              </h3>
+              <span className="text-[10px] text-white/40">
+                refina os pedidos antes de despachar
+              </span>
+            </div>
+
+            {centralEditing ? (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="central-ai-name" className="text-white/70 text-xs">
+                      Nome
+                    </Label>
+                    <Input
+                      id="central-ai-name"
+                      value={centralDraft.name}
+                      onChange={(e) => setCentralDraft((d) => ({ ...d, name: e.target.value }))}
+                      placeholder={DEFAULT_CENTRAL_NAME}
+                      autoComplete="off"
+                      className="bg-white/5 border-white/10 text-white placeholder:text-white/30 h-9"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="central-ai-url" className="text-white/70 text-xs">
+                      URL base
+                    </Label>
+                    <Input
+                      id="central-ai-url"
+                      value={centralDraft.url}
+                      onChange={(e) => setCentralDraft((d) => ({ ...d, url: e.target.value }))}
+                      placeholder="http://localhost:9000"
+                      inputMode="url"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="bg-white/5 border-white/10 text-white placeholder:text-white/30 h-9"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => void handleTestCentral()}
+                      disabled={centralPing.state === 'checking' || !centralDraft.url.trim()}
+                      className="bg-white/10 hover:bg-white/15 border border-white/10 text-white h-8"
+                    >
+                      Testar conexão
+                    </Button>
+                    <span
+                      className={cn(
+                        'inline-flex items-center gap-1.5 text-xs font-medium',
+                        PING_META[centralPing.state].text,
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'w-2 h-2 rounded-full shrink-0',
+                          PING_META[centralPing.state].dot,
+                        )}
+                        aria-hidden="true"
+                      />
+                      {PING_META[centralPing.state].label}
+                    </span>
+                    {'detail' in centralPing && centralPing.detail && (
+                      <span className="text-xs text-white/50">{centralPing.detail}</span>
+                    )}
+                  </div>
+                  {central && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setCentralRemoving(true)
+                        setCentralEditing(false)
+                        setCentralPing({ state: 'idle' })
+                      }}
+                      className="text-white/50 hover:text-red-300 hover:bg-red-500/10 h-8"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Remover IA central
+                    </Button>
+                  )}
+                </div>
+
+                {/* Botões de salvar/cancelar ficam no rodapé do diálogo (handleSaveCentral). */}
+              </div>
+            ) : centralRemoving ? (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs text-amber-300">
+                  A IA central será removida ao salvar — o refino volta à heurística simulada.
+                </p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCentralRemoving(false)
+                    setCentralEditing(true)
+                  }}
+                  className="text-white/60 hover:text-white hover:bg-white/10 h-8"
+                >
+                  Cancelar remoção
+                </Button>
+              </div>
+            ) : central ? (
+              <div className="flex items-center gap-3">
+                <span
+                  className={cn('w-2 h-2 rounded-full shrink-0', PING_META[centralPing.state].dot)}
+                  aria-hidden="true"
+                  title={`Status: ${PING_META[centralPing.state].label}`}
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-white truncate">{central.name}</p>
+                  <p className="text-xs text-white/50 truncate">{central.baseUrl}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => {
+                    setCentralEditing(true)
+                    setCentralPing({ state: 'idle' })
+                  }}
+                  className="text-white/60 hover:text-white hover:bg-white/10 h-8 w-8 shrink-0"
+                  aria-label={`Editar ${central.name}`}
+                >
+                  <Pencil className="w-4 h-4" />
+                </Button>
+              </div>
+            ) : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setCentralEditing(true)}
+                className="bg-white/10 hover:bg-white/15 border border-white/10 text-white"
+              >
+                <Plus className="w-4 h-4" />
+                Cadastrar IA central
+              </Button>
+            )}
+          </section>
+
+          {/* ── IAs AUXILIARES (registro de especialistas) ──────────── */}
           {drafts.length === 0 && (
             <p className="text-sm text-white/50 rounded-xl border border-dashed border-white/15 p-4 text-center">
               Nenhuma IA local cadastrada. Adicione um endereço para chamar suas IAs reais — sem
