@@ -104,14 +104,14 @@ export function SidebarHistory() {
               ) : (
                 <SidebarMenu>
                   {items.map((item) => {
+                    // Exemplos antigos abrem a página /chat/1 que já existia;
+                    // conversas do hub abrem a SUA rota individual /chat/:id.
                     const sample = SAMPLE_HISTORY.includes(item)
+                    const target = sample ? '/chat/1' : `/chat/${item.id}`
                     return (
                       <SidebarMenuItem key={item.id}>
-                        <SidebarMenuButton
-                          asChild
-                          isActive={sample && location.pathname === '/chat/1' && item.id === 'h2'}
-                        >
-                          <Link to={sample ? '/chat/1' : '/'} className="text-white/70">
+                        <SidebarMenuButton asChild isActive={location.pathname === target}>
+                          <Link to={target} className="text-white/70">
                             <Clock className="w-4 h-4" />
                             <span className="truncate">{item.title}</span>
                           </Link>

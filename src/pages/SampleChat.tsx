@@ -2,7 +2,10 @@ import { useEffect, useRef } from 'react'
 import { ChatInput } from '@/components/ChatInput'
 import { ChatMessage } from '@/components/ChatMessage'
 
-export default function Chat() {
+// Página das conversas de EXEMPLO (cards "Seus chats recentes" do hub):
+// conteúdo fixo, sem especialista e sem envio real — igual a antes.
+
+export default function SampleChat() {
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
